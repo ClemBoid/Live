@@ -457,6 +457,7 @@
         .marq.ville { background: #FFFFFF; color: #1F3327; border: 3px solid #1F3327; font-size: 15px; }
 
         /* --- Profil --- */
+        .cr-detail .lecteur-spotify:not(:empty) { margin-top: 14px; }
         .chk-ligne { display: flex; align-items: center; gap: 10px; min-height: 44px; font-weight: 500; color: var(--text-main); font-size: 15px; cursor: pointer; }
         .chk-ligne input { width: 20px; height: 20px; accent-color: var(--ink); }
         /* --- Écrans repris de l'ancienne version : coins droits, pas d'icônes --- */
@@ -746,12 +747,13 @@
             <div id="team-onglets"></div>
             <div class="agenda-outils">
                 <div class="segments" id="team-vues">
-                    <button type="button" data-vue="liste" onclick="choisirVueTeam('liste')">Liste</button>
+                    <button type="button" data-vue="liste" onclick="choisirVueTeam('liste')">À venir</button>
+                    <button type="button" data-vue="passes" onclick="choisirVueTeam('passes')">Passés</button>
                     <button type="button" data-vue="calendrier" onclick="choisirVueTeam('calendrier')">Calendrier</button>
                 </div>
                 <div class="form-group" style="margin:0; flex:1 1 220px;"><label for="team-recherche" class="sr-only">Rechercher</label><input type="text" id="team-recherche" placeholder="Rechercher un artiste, une salle, un ami" autocomplete="off" oninput="rendreTeam()"></div>
             </div>
-            <div class="team-barre">
+            <div class="team-barre" id="team-barre">
                 <p class="texte-aide" style="margin:0;">Coche les concerts à ajouter à ton agenda. <span class="legende-deja"><span class="deja-agenda petit" aria-hidden="true"><svg viewBox="0 0 24 24" width="12" height="12"><path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="3"/></svg></span> déjà dans ton agenda</span></p>
                 <button type="button" class="btn-mini" id="team-btn-ajout" onclick="ajouterSelectionTeam()" disabled>Ajouter la sélection</button>
             </div>
@@ -1839,8 +1841,18 @@
         setupAutocomplete('lieu', 'autocomplete-salles', false);
         setupAutocomplete('style_musique', 'autocomplete-styles', false);
 
+        // Toutes les lignes, par paquets de 1000 (le serveur plafonne chaque réponse à 1000 lignes)
+        async function toutesLesLignes(requete) {
+            const out = [];
+            for (let de = 0; de < 50000; de += 1000) {
+                const { data, error } = await requete().range(de, de + 999);
+                if (error) return { data: null, error };
+                out.push(...(data || [])); if (!data || data.length < 1000) break;
+            }
+            return { data: out, error: null };
+        }
         async function chargerMesConcerts() {
-             const { data, error } = await clientSupabase.from('Concerts').select('*').eq('user_id', currentUser.id);
+             const { data, error } = await toutesLesLignes(() => clientSupabase.from('Concerts').select('*').eq('user_id', currentUser.id).order('id'));
              if (!error) mesConcertsPersos = data || [];
         }
 
@@ -1878,7 +1890,7 @@
 
         async function chargerConcerts() {
             try {
-                const { data, error } = await clientSupabase.from('Concerts').select('*').eq('user_id', viewingUserId);
+                const { data, error } = await toutesLesLignes(() => clientSupabase.from('Concerts').select('*').eq('user_id', viewingUserId).order('id'));
                 if (error) throw error;
                 let resultats = data || [];
                 if (viewingUserId !== currentUser.id) { resultats = resultats.filter(c => c.Prive !== true); }
@@ -2667,7 +2679,9 @@
         // Mini-lecteur : Spotify pour les comptes liés (sauf choix de Deezer), Deezer pour tous les autres
         function lecteurPrefere() { let p = ''; try { p = localStorage.getItem('live_lecteur') || ''; } catch (e) {} return (typeof spotifyToken !== 'undefined' && spotifyToken && p !== 'deezer') ? 'spotify' : 'deezer'; }
         function lienEcouter(nom) { const q = encodeURIComponent(String(nom || '').replace(/’/g, "'")); return lecteurPrefere() === 'spotify' ? 'https://open.spotify.com/search/' + q : 'https://www.deezer.com/search/' + q; }
-        window.choisirLecteur = function(v) { try { localStorage.setItem('live_lecteur', v); } catch (e) {} rendreMusique(); document.querySelectorAll('.lecteur-spotify').forEach(z => { z.innerHTML = ''; delete z.dataset.charge; }); document.querySelectorAll('.cr-detail:not([hidden])').forEach(d => { const z = d.querySelector('.lecteur-spotify'); if (z) chargerLecteur(z.id.replace('lecteur-', ''), /^g\d+$/.test(z.id.replace('lecteur-', '')) ? concertTeam(parseInt(z.id.slice(9), 10)) : undefined); }); };
+        function lecteurActif() { try { return localStorage.getItem('live_lecteur_off') !== '1'; } catch (e) { return true; } }
+        window.basculerLecteurActif = function(on) { try { if (on) localStorage.removeItem('live_lecteur_off'); else localStorage.setItem('live_lecteur_off', '1'); } catch (e) {} choisirLecteur(null); };
+        window.choisirLecteur = function(v) { try { if (v) localStorage.setItem('live_lecteur', v); } catch (e) {} rendreMusique(); document.querySelectorAll('.lecteur-spotify').forEach(z => { z.innerHTML = ''; delete z.dataset.charge; }); document.querySelectorAll('.cr-detail:not([hidden])').forEach(d => { const z = d.querySelector('.lecteur-spotify'); if (z) chargerLecteur(z.id.replace('lecteur-', ''), /^g\d+$/.test(z.id.replace('lecteur-', '')) ? concertTeam(parseInt(z.id.slice(9), 10)) : undefined); }); };
         function rendreMusique() {
             const ok = spotifyAutorise(), lie = typeof spotifyToken !== 'undefined' && !!spotifyToken;
             const bc = document.getElementById('btn-spotify-connect'); if (bc) bc.hidden = !ok;
@@ -2675,9 +2689,12 @@
             const bn = document.getElementById('bloc-normaliser'); if (bn) bn.hidden = !lie;
             const z = document.getElementById('choix-lecteur'); if (!z) return;
             const aide = `<p class="texte-aide" style="margin:${ok ? '12px' : '0'} 0 0;">Le mini-lecteur des concerts utilise Deezer : extraits de 30 secondes, ou titres en entier si tu es connecté à Deezer dans ce navigateur.</p>`;
-            if (!lie) { z.innerHTML = aide; return; }
+            const actif = lecteurActif();
+            const coche = `<label class="chk-ligne"><input type="checkbox" id="pref-lecteur"${actif ? ' checked' : ''} onchange="basculerLecteurActif(this.checked)">Afficher le mini-lecteur dans les fiches de concert</label>`;
+            if (!actif) { z.innerHTML = coche; return; }
+            if (!lie) { z.innerHTML = coche + aide.replace(/margin:[^;]+;/, 'margin:4px 0 0;'); return; }
             const p = lecteurPrefere();
-            z.innerHTML = `<p class="texte-aide" style="margin:14px 0 6px;">Mini-lecteur des concerts</p><div class="segments" id="segments-lecteur" style="max-width:320px;"><button type="button" class="${p === 'spotify' ? 'actif' : ''}" aria-pressed="${p === 'spotify'}" onclick="choisirLecteur('spotify')">Spotify</button><button type="button" class="${p === 'deezer' ? 'actif' : ''}" aria-pressed="${p === 'deezer'}" onclick="choisirLecteur('deezer')">Deezer</button></div>`;
+            z.innerHTML = coche + `<p class="texte-aide" style="margin:10px 0 6px;">Mini-lecteur des concerts</p><div class="segments" id="segments-lecteur" style="max-width:320px;"><button type="button" class="${p === 'spotify' ? 'actif' : ''}" aria-pressed="${p === 'spotify'}" onclick="choisirLecteur('spotify')">Spotify</button><button type="button" class="${p === 'deezer' ? 'actif' : ''}" aria-pressed="${p === 'deezer'}" onclick="choisirLecteur('deezer')">Deezer</button></div>`;
         }
         // Identifiants Deezer des artistes (recherche via le serveur, mémorisée sur l'appareil)
         const DEEZER_CLE = 'live_deezer_v1';
@@ -3528,6 +3545,7 @@
             if (!cObj) remplirQuiYVa(id);
             const z = el('lecteur-' + id); const c = cObj || concertParId(id); if (!z || !c || z.dataset.charge) return; z.dataset.charge = '1';
             const arts = artistesDe(c).slice(0, 6); if (!arts.length) return;
+            if (!lecteurActif()) { z.innerHTML = ''; delete z.dataset.charge; return; }
             z.innerHTML = `<p class="texte-aide" style="margin:0;">Recherche d'extraits…</p>`;
             let source = lecteurPrefere(), trouves = [];
             if (source === 'spotify') {
@@ -3620,10 +3638,10 @@
             if (!passe && d) a.push(`<button type="button" class="btn-txt" aria-expanded="false" onclick="basculerChoixCalendrier('${id}', this)">Ajouter au calendrier</button>`);
             if (proprio) a.push(`<button type="button" class="btn-txt" onclick="basculerAnnule('${id}')">${c.Annule === true ? 'Rétablir le concert' : 'Concert annulé'}</button>`);
             if (proprio) a.push(`<button type="button" class="btn-txt discret" onclick="supprimerConcert('${id}')">Supprimer</button>`);
-            if (arts.length) h += `<div class="lecteur-spotify" id="lecteur-${id}"></div>`;
             if (proprio) h += `<div class="qui-y-va" id="quiva-${id}"></div>`;
             h += `<div class="cr-actions">${a.join('')}</div>`;
             if (!passe && d) h += `<div class="choix-calendrier" id="cal-choix-${id}" hidden></div>`;
+            if (arts.length) h += `<div class="lecteur-spotify" id="lecteur-${id}"></div>`;
             return h;
         }
         window.noterConcert = function(id, idx, n) {
@@ -3683,7 +3701,7 @@
         let equipeCache = { ts: 0, data: [] };
         async function chargerEquipeAvenir(force) {
             if (!force && Date.now() - equipeCache.ts < 60000) return equipeCache.data;
-            const { data, error } = await clientSupabase.from('Concerts').select('id, user_id, Artiste_principal, Lieu, Date, Prix, Style, Statut_billet, Annule').gte('Date', aujourdHuiLocal()).eq('Annule', false).order('Date', { ascending: true });
+            const { data, error } = await toutesLesLignes(() => clientSupabase.from('Concerts').select('id, user_id, Artiste_principal, Lieu, Date, Prix, Style, Statut_billet, Annule').gte('Date', aujourdHuiLocal()).eq('Annule', false).order('Date', { ascending: true }).order('id'));
             if (error) return null;
             equipeCache = { ts: Date.now(), data: data || [] }; return equipeCache.data;
         }
@@ -3809,15 +3827,26 @@
         };
 
         // ---------- AGENDA DE LA TEAM ----------
-        let teamGroupes = []; const teamFiltre = new Set();
+        let teamGroupes = []; const teamFiltre = new Set(); let teamAvecPasse = false;
+        // Tous les concerts passés de la Team (billets pris seulement : ceux qui y sont allés)
+        let equipePasseeCache = { ts: 0, data: [] };
+        async function chargerEquipePassee(force) {
+            if (!force && Date.now() - equipePasseeCache.ts < 300000) return equipePasseeCache.data;
+            const { data, error } = await toutesLesLignes(() => clientSupabase.from('Concerts').select('id, user_id, Artiste_principal, Lieu, Date, Prix, Style, Statut_billet, Annule').lt('Date', aujourdHuiLocal()).eq('Annule', false).or('Statut_billet.is.null,Statut_billet.neq.a_acheter').order('Date', { ascending: true }).order('id'));
+            if (error) return null;
+            equipePasseeCache = { ts: Date.now(), data: data || [] }; return equipePasseeCache.data;
+        }
         async function chargerTeam() {
             el('team-liste').innerHTML = `<p class="vide">Chargement…</p>`;
-            const data = await chargerEquipeAvenir(true);
+            const avecPasse = teamVue !== 'liste';
+            const [data, passes] = await Promise.all([chargerEquipeAvenir(true), avecPasse ? chargerEquipePassee(false) : Promise.resolve([])]);
             if (data === null) { el('team-liste').innerHTML = `<p class="vide">Impossible de charger l'agenda de la Team. Réessaie plus tard.</p>`; return; }
+            teamAvecPasse = avecPasse && passes !== null;
+            const today = aujourdHuiLocal();
             const groupes = new Map();
-            data.forEach(c => {
+            (passes || []).filter(c => dateISO(c) < today).concat(data).forEach(c => {
                 const salle = uniformiserSalle(c.Lieu || ''); const cle = dateISO(c) + '|' + (salle !== 'inconnu' ? salle : uniformiserArtistes(c.Artiste_principal || ''));
-                if (!groupes.has(cle)) groupes.set(cle, { cle, base: c, artistes: new Map(), gens: new Map(), moi: false, moiStatut: '', moiId: null, prix: 0 });
+                if (!groupes.has(cle)) groupes.set(cle, { cle, base: c, passe: dateISO(c) < today, artistes: new Map(), gens: new Map(), moi: false, moiStatut: '', moiId: null, prix: 0 });
                 const g = groupes.get(cle);
                 artistesDe(c).forEach(a => { const k = normaliserTexte(a); if (!g.artistes.has(k)) g.artistes.set(k, a); });
                 if (!g.prix && prixNum(c) > 0) g.prix = prixNum(c);
@@ -3828,7 +3857,7 @@
             rendreTeam();
         }
         let teamVue = 'liste', teamCalMois = null;
-        window.choisirVueTeam = function(v) { teamVue = v; rendreTeam(); };
+        window.choisirVueTeam = function(v) { teamVue = v; if (v !== 'liste' && !teamAvecPasse) chargerTeam(); else rendreTeam(); };
         window.teamCalNaviguer = function(d) { teamCalMois = new Date(teamCalMois.getFullYear(), teamCalMois.getMonth() + d, 1); rendreTeam(); };
         window.teamAllerA = function(i) { const r = el('team-row-' + i); const d = el('tcd-' + i); if (d && d.hidden) basculerTeam(i); if (r) { r.scrollIntoView({ behavior: 'smooth', block: 'center' }); r.classList.add('repere'); setTimeout(() => r.classList.remove('repere'), 1600); } };
         // Grille de calendrier commune : items = [{ date, titre, attente, clic }]
@@ -3871,16 +3900,18 @@
             const pres = [], inter = [];
             if (g.moi) (g.moiStatut === 'a_acheter' ? inter : pres).push('toi');
             g.gens.forEach((st, uid) => { (st === 'a_acheter' ? inter : pres).push(nomDe(uid)); });
-            h += `<div class="qui-y-va"><div class="fest-titre">Qui y va ?</div>${pres.length ? `<div class="quiva-ligne"><b>Billet pris</b><span>${esc(pres.join(', '))}</span></div>` : ''}${inter.length ? `<div class="quiva-ligne"><b>Intéressés</b><span>${esc(inter.join(', '))}</span></div>` : ''}</div>`;
-            if (arts.length) h += `<div class="lecteur-spotify" id="lecteur-g${i}"></div>`;
+            if (g.passe) h += `<div class="qui-y-va"><div class="fest-titre">Qui était là ?</div>${pres.length ? `<div class="quiva-ligne"><b>Étaient là</b><span>${esc(pres.join(', '))}</span></div>` : ''}</div>`;
+            else h += `<div class="qui-y-va"><div class="fest-titre">Qui y va ?</div>${pres.length ? `<div class="quiva-ligne"><b>Billet pris</b><span>${esc(pres.join(', '))}</span></div>` : ''}${inter.length ? `<div class="quiva-ligne"><b>Intéressés</b><span>${esc(inter.join(', '))}</span></div>` : ''}</div>`;
             const a = [];
             if (g.moi && idSur(g.moiId)) a.push(`<button type="button" class="btn-txt" onclick="voirDansMonAgenda('${idSur(g.moiId)}')">Voir dans mon agenda</button>`);
-            else a.push(`<button type="button" class="btn-txt" onclick="ajouterUnTeam(${i})">Ajouter à mon agenda</button>`);
-            if (!g.moi || g.moiStatut === 'a_acheter') a.push(`<button type="button" class="btn-txt" onclick="trouverBillets(null, concertTeam(${i}))">Trouver des billets</button>`);
+            else if (!g.passe) a.push(`<button type="button" class="btn-txt" onclick="ajouterUnTeam(${i})">Ajouter à mon agenda</button>`);
+            if (!g.passe && (!g.moi || g.moiStatut === 'a_acheter')) a.push(`<button type="button" class="btn-txt" onclick="trouverBillets(null, concertTeam(${i}))">Trouver des billets</button>`);
             if (arts.length) a.push(`<a class="btn-txt" target="_blank" rel="noopener" href="${esc(lienEcouter(arts[0]))}">Écouter</a>`);
-            if (d) a.push(`<button type="button" class="btn-txt" aria-expanded="false" onclick="basculerChoixCalendrier('g${i}', this, concertTeam(${i}))">Ajouter au calendrier</button>`);
+            if (g.passe && arts.length && d) a.push(`<a class="btn-txt" target="_blank" rel="noopener" href="https://www.setlist.fm/search?query=${encodeURIComponent('artist:(' + arts[0].replace(/’/g, "'").replace(/[()]/g, ' ') + ') date:' + d)}">Setlist</a>`);
+            if (d && !g.passe) a.push(`<button type="button" class="btn-txt" aria-expanded="false" onclick="basculerChoixCalendrier('g${i}', this, concertTeam(${i}))">Ajouter au calendrier</button>`);
             h += `<div class="cr-actions">${a.join('')}</div>`;
-            if (d) h += `<div class="choix-calendrier" id="cal-choix-g${i}" hidden></div>`;
+            if (d && !g.passe) h += `<div class="choix-calendrier" id="cal-choix-g${i}" hidden></div>`;
+            if (arts.length) h += `<div class="lecteur-spotify" id="lecteur-g${i}"></div>`;
             return h;
         }
         window.concertTeam = concertTeam;
@@ -3889,7 +3920,7 @@
             if (d.hidden) { d.innerHTML = detailTeamHtml(i); d.hidden = false; teamOuverts.add(g.cle); chargerLecteur('g' + i, concertTeam(i)); } else { d.hidden = true; d.innerHTML = ''; teamOuverts.delete(g.cle); }
             const b = d.parentElement.querySelector('.cr-tete'); if (b) b.setAttribute('aria-expanded', String(!d.hidden));
         };
-        window.voirDansMonAgenda = function(id) { allerA('tab-concerts').then(() => { agendaVue = 'avenir'; calOuvrir(id); }); };
+        window.voirDansMonAgenda = function(id) { const c = concertParId(id); allerA('tab-concerts').then(() => { agendaVue = (c && dateISO(c) < aujourdHuiLocal()) ? 'passes' : 'avenir'; calOuvrir(id); }); };
         window.ajouterUnTeam = async function(i) {
             const g = teamGroupes[i]; if (!g || g.moi) return;
             if (!confirm(`Ajouter ${titreConcert(concertTeam(i))} à ton agenda ? Le billet sera marqué « à acheter ».`)) return;
@@ -3906,11 +3937,14 @@
             const q = normaliserTexte(el('team-recherche').value.trim());
             const cal = teamVue === 'calendrier'; if (cal && !teamCalMois) { const n = new Date(); teamCalMois = new Date(n.getFullYear(), n.getMonth(), 1); }
             const moisCal = cal ? teamCalMois.getFullYear() + '-' + String(teamCalMois.getMonth() + 1).padStart(2, '0') : '';
+            const vuePasses = teamVue === 'passes'; el('team-barre').hidden = vuePasses;
             const retenus = teamGroupes.map((g, i) => ({ g, i })).filter(({ g }) => {
+                if (!cal && (vuePasses ? !g.passe : g.passe)) return false;
                 if (teamFiltre.size && !Array.from(teamFiltre).every(u => g.gens.has(u))) return false;
                 if (q) { const texte = normaliserTexte(Array.from(g.artistes.values()).join(' ') + ' ' + (g.base.Lieu || '') + ' ' + (g.base.Style || '') + ' ' + Array.from(g.gens.keys()).map(nomDe).join(' ')); if (!texte.includes(q)) return false; }
                 return true;
             });
+            if (vuePasses) retenus.sort((x, y) => dateISO(y.g.base).localeCompare(dateISO(x.g.base)));
             if (cal) html += grilleCalendrier(retenus.map(({ g, i }) => ({ date: dateISO(g.base), titre: Array.from(g.artistes.values()).join(' + ') || lieuPropreDe(g.base), attente: !g.moi, clic: `teamAllerA(${i})` })), teamCalMois, today, 'teamCalNaviguer');
             retenus.forEach(({ g, i }) => {
                 const d = dateISO(g.base); const cle = d.slice(0, 7);
@@ -3919,12 +3953,13 @@
                 const participent = [], interesses = [];
                 if (g.moi) (g.moiStatut === 'a_acheter' ? interesses : participent).push('moi');
                 g.gens.forEach((st, uid) => { (st === 'a_acheter' ? interesses : participent).push(nomDe(uid)); });
-                const sous = [participent.length ? 'Participent : ' + participent.join(', ') : '', interesses.length ? 'Intéressés : ' + interesses.join(', ') : '', g.prix > 0 ? 'Tarif : ' + fmtEuro(g.prix) : ''].filter(Boolean).join(' · ');
+                const sous = g.passe ? [participent.length ? 'Étaient là : ' + participent.join(', ') : '', g.prix > 0 ? 'Tarif : ' + fmtEuro(g.prix) : ''].filter(Boolean).join(' · ')
+                    : [participent.length ? 'Participent : ' + participent.join(', ') : '', interesses.length ? 'Intéressés : ' + interesses.join(', ') : '', g.prix > 0 ? 'Tarif : ' + fmtEuro(g.prix) : ''].filter(Boolean).join(' · ');
                 const faux = { id: 'g' + i, Artiste_principal: Array.from(g.artistes.values()).join(', '), Lieu: g.base.Lieu, Date: g.base.Date, Style: g.base.Style };
                 const ouvert = teamOuverts.has(g.cle);
-                html += `<div id="team-row-${i}">` + ligneConcertHtml(faux, { today, sous, action: `basculerTeam(${i})`, expand: true, ouvert, detail: `<div class="cr-detail" id="tcd-${i}"${ouvert ? '' : ' hidden'}>${ouvert ? detailTeamHtml(i) : ''}</div>`, check: !g.moi, checkClass: 'chk-team', onCheck: 'majSelectionTeam()', marque: `<span class="deja-agenda" role="img" aria-label="Déjà dans ton agenda" title="Déjà dans ton agenda"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="3"/></svg></span>`, droite: '' }) + `</div>`;
+                html += `<div id="team-row-${i}">` + ligneConcertHtml(faux, { today, sous, action: `basculerTeam(${i})`, expand: true, ouvert, detail: `<div class="cr-detail" id="tcd-${i}"${ouvert ? '' : ' hidden'}>${ouvert ? detailTeamHtml(i) : ''}</div>`, check: !g.moi && !g.passe, checkClass: 'chk-team', onCheck: 'majSelectionTeam()', marque: `<span class="deja-agenda" role="img" aria-label="Déjà dans ton agenda" title="Déjà dans ton agenda"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="3"/></svg></span>`, droite: '' }) + `</div>`;
             });
-            if (!retenus.length || (cal && !retenus.some(({ g }) => dateISO(g.base).slice(0, 7) === moisCal))) html += `<p class="vide">${(teamFiltre.size > 1 && !q) ? "Aucun concert où ces amis vont tous ensemble." : ((teamFiltre.size || q) ? "Aucun concert ne correspond." : (cal ? "Aucun concert de la Team ce mois-ci." : "Aucun concert à venir dans la Team pour l'instant."))}</p>`;
+            if (!retenus.length || (cal && !retenus.some(({ g }) => dateISO(g.base).slice(0, 7) === moisCal))) html += `<p class="vide">${(teamFiltre.size > 1 && !q) ? "Aucun concert où ces amis vont tous ensemble." : ((teamFiltre.size || q) ? "Aucun concert ne correspond." : (cal ? "Aucun concert de la Team ce mois-ci." : (vuePasses ? "Aucun concert passé dans la Team." : "Aucun concert à venir dans la Team pour l'instant.")))}</p>`;
             el('team-liste').innerHTML = html;
             retenus.forEach(({ g, i }) => { if (teamOuverts.has(g.cle) && el('tcd-' + i)) chargerLecteur('g' + i, concertTeam(i)); });
             majSelectionTeam();

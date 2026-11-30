@@ -1,4 +1,4 @@
-const CACHE_NAME = 'live-v17';
+const CACHE_NAME = 'live-v18';
 const APP_SHELL = ['./', './index.html', './manifest.json', './icon-192.png', './icon-512.png', './badge-96.png'];
 
 self.addEventListener('install', (event) => {
