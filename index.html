@@ -404,6 +404,9 @@
         .cr-style { display: block; font-size: 11px; letter-spacing: 1.5px; text-transform: uppercase; color: var(--text-faded); }
         .cr-titre { display: block; font-weight: 900; font-size: 20px; line-height: 1.1; text-transform: uppercase; letter-spacing: -0.3px; overflow-wrap: anywhere; }
         .cr-lieu { display: block; font-size: 14px; color: var(--text-faded); margin-top: 3px; overflow-wrap: anywhere; }
+        .cr-info { margin-top: 1px; }
+        .cr-lieu:not(.cr-info) + .cr-info, .cr-titre + .cr-info { margin-top: 3px; }
+        .cr-info b { font-weight: 600; }
         .pill { display: inline-flex; align-items: center; min-height: 30px; padding: 0 10px; font-weight: 700; font-size: 13px; white-space: nowrap; border: 2px solid var(--ink); }
         .pill-plein { background: var(--ink); color: var(--ground); }
         .pill-action { cursor: pointer; font-family: inherit; flex: 0 0 auto; border-style: dashed; }
@@ -3410,7 +3413,7 @@
             const monAVenir = o.droite === undefined && c.Annule !== true && !!d && d >= (o.today || aujourdHuiLocal()) && !!currentUser && String(c.user_id) === String(currentUser.id) && !chezUnAmi() && /^\d+$/.test(String(c.id));
             const achetable = monAVenir && c.Statut_billet === 'a_acheter';
             const remettable = monAVenir && c.Statut_billet !== 'a_acheter' && c.Statut_billet !== 'cadeau';
-            const corps = `<span class="cr-date"><span class="cr-jour">${esc(jour)}</span><span class="cr-sem">${esc(sem)}</span></span><span class="cr-corps">${etiquettes ? `<span class="cr-style">${esc(etiquettes)}</span>` : ''}<span class="cr-titre${c.Annule === true ? ' annule' : ''}">${esc(titreConcert(c))}${coeur}</span>${sousLieu ? `<span class="cr-lieu">${esc(sousLieu)}</span>` : ''}${o.sous ? `<span class="cr-lieu">${esc(o.sous)}</span>` : ''}</span>${o.droite !== undefined ? o.droite : ((achetable || remettable) ? '' : pillStatut(c, o.today || aujourdHuiLocal()))}`;
+            const corps = `<span class="cr-date"><span class="cr-jour">${esc(jour)}</span><span class="cr-sem">${esc(sem)}</span></span><span class="cr-corps">${etiquettes ? `<span class="cr-style">${esc(etiquettes)}</span>` : ''}<span class="cr-titre${c.Annule === true ? ' annule' : ''}">${esc(titreConcert(c))}${coeur}</span>${sousLieu ? `<span class="cr-lieu">${esc(sousLieu)}</span>` : ''}${Array.isArray(o.sous) ? o.sous.map(([lib, val, fort]) => `<span class="cr-lieu cr-info">${lib ? (fort ? `<b>${esc(lib)} :</b> ` : esc(lib) + ' : ') : ''}${esc(val)}</span>`).join('') : (o.sous ? `<span class="cr-lieu">${esc(o.sous)}</span>` : '')}</span>${o.droite !== undefined ? o.droite : ((achetable || remettable) ? '' : pillStatut(c, o.today || aujourdHuiLocal()))}`;
             const check = o.check ? `<input type="checkbox" class="${o.checkClass}" value="${id}" aria-label="Sélectionner ${esc(titreConcert(c))}" onchange="${o.onCheck}">` : (o.marque || '');
             const tete = o.action ? `<button type="button" class="cr-tete" onclick="${o.action}"${o.expand ? ` aria-expanded="${o.ouvert ? 'true' : 'false'}"` : ''}>${corps}</button>` : `<div class="cr-tete">${corps}</div>`;
             const boutonAchat = (achetable && o.billetterie) ? `<button type="button" class="pill pill-clair pill-action" onclick="trouverBillets('${id}')" title="Ouvrir la billetterie" aria-label="Ouvrir la billetterie de ${esc(titreConcert(c))}">Billetterie</button>`
@@ -3543,7 +3546,7 @@
         }
         async function chargerLecteur(id, cObj) {
             if (!cObj) remplirQuiYVa(id);
-            const z = el('lecteur-' + id); const c = cObj || concertParId(id); if (!z || !c || z.dataset.charge) return; z.dataset.charge = '1';
+            const z = el('lecteur-' + id); const c = cObj || concertParId(id); prechargerBillet(c && cObj ? Object.assign({ Statut_billet: 'a_acheter' }, c) : c); if (!z || !c || z.dataset.charge) return; z.dataset.charge = '1';
             const arts = artistesDe(c).slice(0, 6); if (!arts.length) return;
             if (!lecteurActif()) { z.innerHTML = ''; delete z.dataset.charge; return; }
             z.innerHTML = `<p class="texte-aide" style="margin:0;">Recherche d'extraits…</p>`;
@@ -3682,9 +3685,11 @@
                 return (d.events || []).map(e => ({ titre: decoderEntites(e.title).trim(), date: String(e.start_date || '').slice(0, 10), url: (typeof e.url === 'string' && e.url.startsWith('https://')) ? e.url : '', prix: decoderEntites(e.cost || '') })).filter(e => e.titre && e.date);
             } catch (e) { return []; }
         }
-        window.trouverBillets = async function(id, cObj) {
-            const c = cObj || concertParId(id) || (mesConcertsPersos || []).find(x => String(x.id) === String(id)); if (!c) return;
-            const w = window.open('about:blank', '_blank');
+        // Les liens sont cherchés à l'avance : au clic, la billetterie s'ouvre tout de suite.
+        // (Sur iPhone, une fenêtre ouverte vide puis redirigée après une attente reste souvent blanche.)
+        const liensBillets = new Map();
+        function cleBillet(c) { return [titreConcert(c), lieuPropreDe(c), dateISO(c)].join('|'); }
+        async function resoudreLienBillet(c) {
             let url = '';
             for (const a of artistesDe(c).slice(0, 3)) {
                 if (url || !dateISO(c)) break;
@@ -3694,7 +3699,24 @@
             if (!url && normaliserTexte(lieuPropreDe(c)).includes('black lab') && dateISO(c)) { const evs = await evenementsBlackLab(dateISO(c), dateISO(c)); if (evs.length && evs[0].url) url = evs[0].url; }
             // Sinon : premier résultat d'une recherche ciblée (souvent la page de l'événement sur le site de la salle)
             if (!url) url = 'https://duckduckgo.com/?q=' + encodeURIComponent(String.fromCharCode(92) + 'billetterie ' + titreConcert(c).replace(/ \+ /g, ' ') + ' ' + lieuPropreDe(c).replace(/[()]/g, ' ') + ' ' + (dateISO(c) ? dateFr(dateISO(c), { day: 'numeric', month: 'long', year: 'numeric' }) : ''));
-            if (w) { try { w.opener = null; } catch (e) {} w.location.href = url; } else { showToast("Autorise les fenêtres pop-up pour ouvrir la billetterie.", "warning"); }
+            return url;
+        }
+        function lienBillet(c) {
+            const k = cleBillet(c);
+            if (!liensBillets.has(k)) { const p = resoudreLienBillet(c); p.then(u => { p.url = u; }); liensBillets.set(k, p); }
+            return liensBillets.get(k);
+        }
+        function prechargerBillet(c) { if (c && c.Statut_billet === 'a_acheter' && dateISO(c) && dateISO(c) >= aujourdHuiLocal()) lienBillet(c); }
+        window.trouverBillets = async function(id, cObj) {
+            const c = cObj || concertParId(id) || (mesConcertsPersos || []).find(x => String(x.id) === String(id)); if (!c) return;
+            const p = lienBillet(c);
+            if (p.url) { const a = document.createElement('a'); a.href = p.url; a.target = '_blank'; a.rel = 'noopener noreferrer'; document.body.appendChild(a); a.click(); a.remove(); return; }
+            // Lien pas encore prêt : on ouvre une page d'attente puis on la redirige
+            const w = window.open('', '_blank');
+            if (w) { try { w.document.title = 'Billetterie'; w.document.body.innerHTML = '<p style="font:16px -apple-system,sans-serif;padding:24px;">Recherche de la billetterie…</p>'; } catch (e) {} }
+            const url = await p;
+            if (w && !w.closed) { try { w.location.replace(url); return; } catch (e) {} }
+            showToast("La billetterie est prête : touche à nouveau le bouton.", "warning");
         };
 
         // Concerts à venir de mes amis et moi (partagé entre l'accueil et la Team)
@@ -3713,7 +3735,7 @@
                 if (!memeSalle && !memeArt) return;
                 const p = profilsData.find(pp => String(pp.id) === String(x.user_id)); (x.Statut_billet === 'a_acheter' ? inter : pres).add(p ? (p.pseudo || 'Un ami') : 'Un ami');
             });
-            return [pres.size ? 'Présents : ' + Array.from(pres).join(', ') : '', inter.size ? 'Intéressés : ' + Array.from(inter).join(', ') : ''].filter(Boolean).join(' · ');
+            return [pres.size ? ['Participent', Array.from(pres).join(', '), true] : null, inter.size ? ['Intéressés', Array.from(inter).join(', '), true] : null].filter(Boolean);
         }
 
         // ---------- ACCUEIL ----------
@@ -3731,6 +3753,7 @@
             accueilOuverts.forEach(k => { if (k.startsWith('bi:') && accueilOuverts.has('av:' + k.slice(3))) accueilOuverts.delete(k); });
             el('accueil-avenir').innerHTML = avenir.slice(0, 6).map(c => ligneAccueil(c, today, 'av', amisSur(c, equipeCache.data), { action: "allerA('tab-concerts')" })).join('') || `<p class="vide">Aucun concert à venir.</p>`;
             const aAcheter = avenir.filter(c => c.Statut_billet === 'a_acheter');
+            aAcheter.slice(0, 6).forEach(prechargerBillet);
             el('accueil-billets').innerHTML = aAcheter.slice(0, 6).map(c => ligneAccueil(c, today, 'bi', '', { droite: `<button type="button" class="btn-txt" onclick="trouverBillets('${idSur(c.id)}')">Trouver des billets</button>` })).join('') || `<p class="vide">Aucun billet à acheter, tout est en ordre.</p>`;
             lecteursAccueil();
         }
@@ -3953,8 +3976,7 @@
                 const participent = [], interesses = [];
                 if (g.moi) (g.moiStatut === 'a_acheter' ? interesses : participent).push('moi');
                 g.gens.forEach((st, uid) => { (st === 'a_acheter' ? interesses : participent).push(nomDe(uid)); });
-                const sous = g.passe ? [participent.length ? 'Étaient là : ' + participent.join(', ') : '', g.prix > 0 ? 'Tarif : ' + fmtEuro(g.prix) : ''].filter(Boolean).join(' · ')
-                    : [participent.length ? 'Participent : ' + participent.join(', ') : '', interesses.length ? 'Intéressés : ' + interesses.join(', ') : '', g.prix > 0 ? 'Tarif : ' + fmtEuro(g.prix) : ''].filter(Boolean).join(' · ');
+                const sous = [participent.length ? [g.passe ? 'Étaient là' : 'Participent', participent.join(', '), true] : null, (!g.passe && interesses.length) ? ['Intéressés', interesses.join(', '), true] : null, g.prix > 0 ? ['Tarif', fmtEuro(g.prix), false] : null].filter(Boolean);
                 const faux = { id: 'g' + i, Artiste_principal: Array.from(g.artistes.values()).join(', '), Lieu: g.base.Lieu, Date: g.base.Date, Style: g.base.Style };
                 const ouvert = teamOuverts.has(g.cle);
                 html += `<div id="team-row-${i}">` + ligneConcertHtml(faux, { today, sous, action: `basculerTeam(${i})`, expand: true, ouvert, detail: `<div class="cr-detail" id="tcd-${i}"${ouvert ? '' : ' hidden'}>${ouvert ? detailTeamHtml(i) : ''}</div>`, check: !g.moi && !g.passe, checkClass: 'chk-team', onCheck: 'majSelectionTeam()', marque: `<span class="deja-agenda" role="img" aria-label="Déjà dans ton agenda" title="Déjà dans ton agenda"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="3"/></svg></span>`, droite: '' }) + `</div>`;
